@@ -2511,6 +2511,7 @@
     const body = $(".block-body", sectionEl);
     let items = [];
     let editing = null; // null, "new", or an item id
+    let loaded = false;
     const fieldHtml = (f, v) => {
       const id = `f-${section}-${f.name}`;
       const val = v == null ? "" : v;
@@ -2533,7 +2534,7 @@
           <div class="item-main">${cfg.render(it.data)}</div>
           <div class="item-actions">
             ${cfg.copy ? `<button class="icon-btn" data-copy="${it.id}" aria-label="Copy" title="Copy">${I.copy()}</button>` : ""}
-            <button class="icon-btn" data-edit="${it.id}" aria-label="Edit" title="Edit">${I.pencil()}</button>
+            ${cfg.noEdit ? "" : `<button class="icon-btn" data-edit="${it.id}" aria-label="Edit" title="Edit">${I.pencil()}</button>`}
             <button class="icon-btn" data-del="${it.id}" aria-label="Delete" title="Delete">${I.trash()}</button>
           </div>
         </div>`;
@@ -2543,7 +2544,7 @@
         const groups = new Map();
         list.forEach((it) => { const g = cfg.groupBy(it.data); groups.set(g, [...(groups.get(g) || []), it]); });
         listHtml = [...groups].sort((a, b) => a[0].localeCompare(b[0])).map(([g, rows]) => `<h3 class="group-title">${esc(g)} <span class="muted small">${rows.length}</span></h3>${grid(rows)}`).join("");
-      } else listHtml = grid(list);
+      } else listHtml = cfg.layout ? cfg.layout(list, card) : grid(list);
       body.innerHTML = form + (cfg.summary && items.length ? cfg.summary(items.map((x) => x.data)) : "") + (list.length ? listHtml : editing ? "" : `<div class="card empty"><p>${cfg.empty}</p></div>`);
       const formEl = $("form", body);
       if (formEl) {
@@ -2562,7 +2563,7 @@
         const first = formEl.elements[0];
         if (first && editing) first.focus();
       }
-      if (cfg.onDraw) cfg.onDraw(items.map((x) => x.data));
+      if (cfg.onDraw) cfg.onDraw(items.map((x) => x.data), items);
       $$("[data-edit]", body).forEach((b) => b.addEventListener("click", () => { editing = b.dataset.edit; draw(); }));
       $$("[data-del]", body).forEach((b) => b.addEventListener("click", async () => {
         if (!(await confirmBox("Delete this?"))) return;
@@ -2578,8 +2579,10 @@
         body.innerHTML = `<div class="card empty"><p>Couldn't load this section: ${esc(err.message)}. If it says the table is missing, run supabase/migrations/009_items.sql in Supabase.</p></div>`;
         return;
       }
+      loaded = true;
       if (body.isConnected) draw();
     })();
+    return () => { if (loaded && body.isConnected) draw(); };
   }
 
   // One long piece of text that saves itself when you click away.
@@ -2827,7 +2830,7 @@
 
   // Career Vision: the jobs you're aiming for, and a path from where you are to the top one.
   // The app has no AI, so each title is placed on a seniority ladder by the words in it ("Associate", "Senior", "Director"...).
-  // Anything it gets wrong can be fixed with the Level menu on that job.
+  // A level saved on a job wins over the guess.
   const LEVELS = ["Entry level", "Early career", "Mid level", "Senior", "Leadership", "Executive"];
   const LEVEL_WORDS = [ // checked from the top down; the first match wins
     [5, ["chief", "ceo", "cto", "cpo", "coo", "cmo", "cfo", "vp", "svp", "evp", "vice", "president", "founder"]],
@@ -2844,45 +2847,88 @@
     return 2; // Manager, Engineer, Designer... with no other clue
   }
 
-  function renderVisionPage(page) {
-    page.innerHTML = pageHead("Career Vision", "The jobs you're aiming for, and the path to get there.")
-      + block("cv-roles", "Dream jobs", "Add a job title and paste or write what the job looks like. Add as many as you like, big and small.", addBtn("Add dream job"))
-      + block("cv-path", "Your trajectory", "Built from your dream jobs: from where you are now up to the biggest goal.", "");
-    const drawPath = (roles) => {
-      const body = $("#cv-path .block-body", page);
-      if (!roles.length) {
-        body.innerHTML = `<div class="card empty"><p>Add a dream job above and your path appears here.</p></div>`;
-        return;
-      }
-      const stages = LEVELS.map((label, i) => ({ label, roles: roles.filter((r) => levelOf(r) === i) })).filter((s) => s.roles.length);
-      const top = stages.length - 1;
-      body.innerHTML = `<div class="card traj">
-        <div class="traj-stage start"><span class="rm-dot done" aria-hidden="true">${I.check(13)}</span>
-          <div class="rm-body"><div class="rm-top"><b>Today</b></div><span class="rm-date">Where you are now</span></div></div>
-        ${stages.map((s, i) => `
-          <div class="traj-stage${i === top ? " goal" : ""}">
-            <span class="rm-dot ${i === top ? "goal" : "next"}" aria-hidden="true">${i === top ? I.target(13) : ""}</span>
-            <div class="rm-body">
-              <div class="rm-top"><b>${esc(s.label)}</b>${i === top ? `<span class="badge solid sm">Dream</span>` : ""}</div>
-              <div class="traj-roles">${s.roles.map((r) => `
-                <div class="traj-role"><span class="traj-title">${esc(r.title)}</span>
-                  ${r.description ? `<details class="rm-details"><summary>What it looks like</summary><p>${esc(r.description)}</p></details>` : ""}</div>`).join("")}</div>
-            </div>
-          </div>`).join("")}
+  // The career plan reads top to bottom: where you are now, then the jumps, in a product lane and a marketing/creative lane.
+  // Dream positions you paste in are listed inside the matching step, by the words in their title unless you pick a path or stage.
+  const STAGES = ["Now", "Next jump", "After that", "Later", "Goal"];
+  const LANES = [["Product", "Product"], ["Creative", "Marketing / Creative"], ["Both", "Both"]];
+  const laneName = (lane) => (lane === "Both" ? "Product + Marketing / Creative" : lane === "Creative" ? "Marketing / Creative" : lane);
+  const laneClass = (lane) => String(lane || "Both").toLowerCase();
+
+  function guessLane(title) {
+    const product = /\bproduct\b/i.test(title);
+    const creative = /market|creative|campaign|content|social|brand|producer|culture|editorial/i.test(title);
+    return product === creative ? "Both" : product ? "Product" : "Creative";
+  }
+  const dreamLane = (d) => (d.lane && d.lane !== "Auto" ? d.lane : guessLane(d.title || ""));
+  const dreamStage = (d) => (STAGES.includes(d.stage) ? d.stage : ["Next jump", "Next jump", "After that", "Later", "Later", "Goal"][levelOf(d)]);
+
+  // A dream position's title, clickable when it has a link.
+  const roleTitle = (d) => {
+    const url = safeUrl(String(d.links || "").trim().split(/\s+/)[0]);
+    return url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer"><b>${esc(d.title)}</b></a>` : `<b>${esc(d.title)}</b>`;
+  };
+
+  // One box per path in each stage; every position in it is a bullet to consider in that timeframe.
+  // A position that is both a planned step and a dream position is listed once.
+  const sameTitle = (a, b) => String(a.title).trim().toLowerCase() === String(b.title).trim().toLowerCase();
+
+  function careerMap(list, dreams) {
+    const bullet = (d, attr, id) => `<li><span>${roleTitle(d)}</span><button class="cmap-x" type="button" ${attr}="${esc(id)}" aria-label="Delete ${esc(d.title)}" title="Delete">×</button></li>`;
+    return `<div class="cmap-legend"><span class="product">Product</span><span class="creative">Marketing / Creative</span><span class="both">Both</span></div>
+    <div class="cmap">${STAGES.map((stage) => {
+      const steps = list.filter((it) => it.data.stage === stage);
+      const wanted = dreams.filter((d) => dreamStage(d) === stage && !steps.some((it) => sameTitle(it.data, d)));
+      if (!steps.length && !wanted.length) return "";
+      const when = steps.map((it) => it.data.when).find(Boolean) || "";
+      const boxes = ["Product", "Both", "Creative"].map((lane) => {
+        const items = steps.filter((it) => (it.data.lane || "Both") === lane).map((it) => {
+          const match = dreams.find((d) => sameTitle(d, it.data));
+          return bullet({ title: it.data.title, links: match && match.links }, "data-del", it.id);
+        }).concat(wanted.filter((d) => dreamLane(d) === lane).map((d) => bullet(d, "data-dream", d.id)));
+        return items.length ? `<div class="card cmap-node ${laneClass(lane)}"><span class="cmap-lane">${esc(laneName(lane))}</span><ul>${items.join("")}</ul></div>` : "";
+      }).join("");
+      return `<div class="cmap-stage">
+        <div class="cmap-label"><b>${esc(stage)}</b>${when ? ` <span class="muted small">${esc(when)}</span>` : ""}</div>
+        <div class="cmap-row">${boxes}</div>
       </div>`;
-    };
-    mountItems($("#cv-roles", page), "dream_role", {
-      empty: "No dream jobs yet. Add the first title you're aiming for.",
-      sort: (a, b) => levelOf(b) - levelOf(a) || (a.title || "").localeCompare(b.title || ""),
-      onDraw: drawPath,
+    }).join("")}</div>`;
+  }
+
+  function renderVisionPage(page) {
+    page.innerHTML = pageHead("Career Vision", "Where you are, where you could jump next, and the positions you want.")
+      + block("cv-plan", "Career plan", "Read it top to bottom. Green is product, brown is marketing and creative.", addBtn("Add step"))
+      + block("cv-dreams", "Dream positions", "Paste any job you like. It shows up on your career plan.", addBtn("Add position"));
+    let dreams = [];
+    // deleting a dream position from the plan does the same as deleting it from the list below
+    $("#cv-plan", page).addEventListener("click", (e) => {
+      const x = e.target.closest("[data-dream]");
+      if (x) $(`#cv-dreams [data-del="${x.dataset.dream}"]`, page).click();
+    });
+    const redrawPlan = mountItems($("#cv-plan", page), "career_step", {
+      empty: "No steps yet. Start with the job you have now.",
+      layout: (list) => careerMap(list, dreams),
       fields: [
-        { name: "title", label: "Job title", required: true, placeholder: "e.g. Director of Product" },
-        { name: "description", label: "Job description", type: "textarea", placeholder: "Paste a posting or describe it: responsibilities, team, company, what a good day looks like..." },
-        { name: "level", label: "Level (the app guesses from the title; change it if it's wrong)", type: "select", options: ["Auto", ...LEVELS] },
+        { name: "title", label: "Position", required: true },
+        { name: "stage", label: "Stage", type: "select", options: STAGES },
+        { name: "lane", label: "Path", type: "select", options: LANES },
+        { name: "when", label: "When (optional)", placeholder: "e.g. 1–2 years" },
       ],
-      render: (d) => `<b>${esc(d.title)}</b>
-        <span class="item-sub"><span class="badge sm">${esc(LEVELS[levelOf(d)])}</span>${d.level && d.level !== "Auto" ? "" : ` <span class="muted small" title="Placed from the words in the title. Change it with the Level menu when you edit.">auto</span>`}</span>
-        ${d.description ? `<span class="item-text">${esc(d.description)}</span>` : ""}`,
+    });
+    mountItems($("#cv-dreams", page), "dream_position", {
+      empty: "No dream positions yet. Paste the next job you like.",
+      wide: true,
+      gridClass: "plain-list",
+      noEdit: true,
+      onDraw: (items, rows) => { dreams = rows.map((r) => ({ ...r.data, id: r.id })); redrawPlan(); },
+      fields: [
+        { name: "title", label: "Job title", required: true },
+        { name: "links", label: "Link", placeholder: "https://…" },
+        { name: "description", label: "Job posting (paste it here)", type: "textarea" },
+        { name: "lane", label: "Path (Auto guesses from the title)", type: "select", options: [["Auto", "Auto"], ...LANES] },
+        { name: "stage", label: "Stage (Auto guesses from the title)", type: "select", options: ["Auto", ...STAGES.slice(1)] },
+      ],
+      render: (d) => `<span>${roleTitle(d)}</span>
+        ${d.description ? `<details class="rm-details"><summary>Posting</summary><p>${esc(d.description)}</p></details>` : ""}`,
     });
   }
 

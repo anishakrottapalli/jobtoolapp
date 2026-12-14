@@ -506,6 +506,28 @@ textarea.autogrow { overflow: hidden; resize: none; }
 .hub-count { color: var(--fg-3); font-size: 12px; margin-top: auto; padding-top: 10px; min-height: 22px; }
 .back-link { display: inline-block; margin-bottom: 6px; font-size: 13px; color: var(--muted); }
 .item-grid.wide { grid-template-columns: 1fr; }
+.cmap-legend { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; margin-bottom: 14px; font-size: 12.5px; color: var(--fg-2); }
+.cmap-legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; background: var(--lane); }
+.cmap-legend .product, .cmap-node.product { --lane: #2f7d46; }
+.cmap-legend .creative, .cmap-node.creative { --lane: #8b5a2b; }
+.cmap-legend .both, .cmap-node.both { --lane: var(--fg-2); }
+.cmap { display: flex; flex-direction: column; }
+.cmap-stage { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.cmap-stage + .cmap-stage::before { content: ""; width: 2px; height: 24px; margin-top: 6px; background: var(--line-2); }
+.cmap-label { text-align: center; }
+.cmap-row { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; width: 100%; }
+.cmap-node { flex: 1; max-width: 340px; min-width: 0; padding: 12px 12px 12px 16px; border-top: 4px solid var(--lane); }
+.cmap-lane { font-size: 11px; color: var(--lane); text-transform: uppercase; letter-spacing: .04em; }
+.cmap-node ul { margin: 8px 0 0; padding-left: 16px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.cmap-node li span { overflow-wrap: anywhere; }
+.cmap-node li b { font-weight: 500; }
+.cmap-x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; margin-left: 4px; }
+.cmap-x:hover { color: var(--fg); }
+@media (max-width: 420px) { .cmap-row { flex-direction: column; align-items: center; } .cmap-node { width: 100%; } }
+.cmap-node a, .item-grid.plain-list a { text-decoration: underline; text-underline-offset: 3px; }
+.item-grid.plain-list { gap: 0; }
+.item-grid.plain-list .item-card { background: none; border: 0; border-bottom: 1px solid var(--line-2); border-radius: 0; box-shadow: none; padding: 6px 0; align-items: center; }
+.item-grid.plain-list .item-actions .icon-btn { width: 26px; height: 26px; }
 .bullets { margin: 6px 0 0; padding-left: 18px; color: var(--fg-2); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 
 .search-string { display: block; font: 12.5px/1.5 "Geist Mono", ui-monospace, Menlo, monospace; color: var(--fg-2); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 8px 10px; overflow-wrap: anywhere; margin: 4px 0; }
